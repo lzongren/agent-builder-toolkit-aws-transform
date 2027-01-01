@@ -324,6 +324,156 @@ class TestParameterExtraction:
         assert "configuration dictionary" in desc
         assert "multiple lines" in desc
 
+    def test_continuation_line_with_a_colon_stays_with_its_parameter(
+        self, generate_sdk_docs, tmp_sdk
+    ):
+        _write_module(
+            tmp_sdk,
+            "colon.py",
+            '''\
+            def run(retry: dict, execute: bool = False) -> None:
+                """Run once.
+
+                Args:
+                    retry: Retry settings, for example
+                        mode: adaptive and max_attempts: 3.
+                    execute: Run code locally.
+                        WARNING: Code executes without a sandbox.
+
+                Example:
+                    run({}, execute=True)
+                """
+            ''',
+        )
+        desc = generate_sdk_docs.extract_sdk(tmp_sdk)[0]["description"]
+        assert "Retry settings, for example mode: adaptive and max_attempts: 3." in desc
+        assert "Run code locally. WARNING: Code executes without a sandbox." in desc
+        assert "run({}" not in desc
+
+    def test_a_parameter_named_args_is_not_read_as_the_section_header(
+        self, generate_sdk_docs, tmp_sdk
+    ):
+        _write_module(
+            tmp_sdk,
+            "cli.py",
+            '''\
+            def setup(args) -> None:
+                """Set up from the command line.
+
+                Args:
+                    args: Parsed command line arguments
+                """
+            ''',
+        )
+        desc = generate_sdk_docs.extract_sdk(tmp_sdk)[0]["description"]
+        assert "args (required) - Parsed command line arguments" in desc
+
+    def test_keyword_args_section_and_a_wrapped_line_with_a_colon(
+        self, generate_sdk_docs, tmp_sdk
+    ):
+        _write_module(
+            tmp_sdk,
+            "kw.py",
+            '''\
+            def fetch(source: str, *, timeout: int = 5, **kwargs) -> None:
+                """Fetch once.
+
+                Args:
+                    source: See the guide
+                    at https://example.com/x for details.
+
+                Keyword Args:
+                    timeout: Seconds to wait.
+                    **kwargs: Ignored.
+                """
+
+
+            def ping(*, timeout: int = 5) -> None:
+                """Ping once.
+
+                Keyword Args:
+                    timeout: Seconds to wait.
+                """
+            ''',
+        )
+        fetch, ping = (e["description"] for e in generate_sdk_docs.extract_sdk(tmp_sdk))
+        assert "See the guide at https://example.com/x for details." in fetch
+        assert fetch.endswith("timeout: int (default=5) - Seconds to wait.")
+        assert ping.endswith("timeout: int (default=5) - Seconds to wait.")
+
+    def test_class_args_are_kept_when_init_has_its_own_docstring(
+        self, generate_sdk_docs, tmp_sdk
+    ):
+        _write_module(
+            tmp_sdk,
+            "hook.py",
+            '''\
+            class Hook:
+                """Keep conversations.
+
+                Args:
+                    repository: Where conversations are stored.
+                    size: Number of messages.
+                """
+
+                def __init__(self, repository=None, size: int = 5):
+                    """Initialize the hook.
+
+                    Args:
+                        size: Messages to keep.
+                    """
+            ''',
+        )
+        desc = generate_sdk_docs.extract_sdk(tmp_sdk)[0]["description"]
+        assert "repository (default=None) - Where conversations are stored." in desc
+        assert "size: int (default=5) - Messages to keep." in desc
+
+    def test_text_of_a_second_section_does_not_join_the_last_parameter(
+        self, generate_sdk_docs, tmp_sdk
+    ):
+        _write_module(
+            tmp_sdk,
+            "none.py",
+            '''\
+            class Box:
+                """Hold items.
+
+                Args:
+                    size: Number of items.
+                """
+
+                def __init__(self, size: int = 5):
+                    """Initialize the box.
+
+                    Args:
+                        None
+                    """
+            ''',
+        )
+        desc = generate_sdk_docs.extract_sdk(tmp_sdk)[0]["description"]
+        assert desc.endswith("size: int (default=5) - Number of items.")
+
+    def test_type_with_nested_parentheses_is_part_of_a_parameter_line(
+        self, generate_sdk_docs, tmp_sdk
+    ):
+        _write_module(
+            tmp_sdk,
+            "nested.py",
+            '''\
+            def wait(name: str, delay: int = 5) -> None:
+                """Wait once.
+
+                Args:
+                    name: Who waits.
+                    delay (int (seconds), optional): How long.
+                """
+            ''',
+        )
+        desc = generate_sdk_docs.extract_sdk(tmp_sdk)[0]["description"]
+        assert "name: str (required) - Who waits.\n" in desc
+        assert desc.endswith("delay: int (default=5) - How long.")
+
+
 
 class TestFileHandling:
     """Test file traversal and edge cases."""
