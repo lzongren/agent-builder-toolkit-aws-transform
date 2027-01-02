@@ -29,6 +29,7 @@ from typing import (
     Union,
     cast,
 )
+from weakref import ref
 
 from botocore.config import Config as BotocoreConfig
 from strands import Agent as StrandsAgent
@@ -98,7 +99,11 @@ async def _persist_end_unless_answered(
     await persist(context_id, text, run_id)
 
 
-messages_var: ContextVar[Messages] = ContextVar("orchestator_messages")
+# The message list of each AsyncBaseOrchestrator, in this context. A tool can run another
+# orchestrator in a copy of its caller's context, so one list for all agents would mix their turns.
+messages_var: ContextVar[Dict["ref[AsyncBaseOrchestrator]", Messages]] = ContextVar(
+    "orchestator_messages", default={}
+)
 
 # ContextVars for A2A context propagation to hooks.
 # These are set in _invoke_with_source so that any hook (including MessageAddedEvent
@@ -527,16 +532,16 @@ class AsyncBaseOrchestrator(
 
     @property
     def messages(self) -> Messages:
-        try:
-            return messages_var.get()
-        except LookupError:
-            messages: Messages = []
-            messages_var.set(messages)
-            return messages
+        messages = messages_var.get().get(ref(self))
+        if messages is None:
+            messages = self.messages = []
+        return messages
 
     @messages.setter
     def messages(self, messages: Messages) -> None:
-        messages_var.set(messages)
+        # Never change the mapping in place: the contexts that were copied from this one share it.
+        lists = {agent: kept for agent, kept in messages_var.get().items() if agent() is not None}
+        messages_var.set({**lists, ref(self): messages})
 
     async def process_message_async(self, request: ProcessMessageRequest) -> AgentResult:
         """Asynchronously process a message based on its context.
